@@ -1,4 +1,4 @@
-const cacheName = 'wavebox-iphone-shell-v3';
+const cacheName = 'wavebox-iphone-shell-v4';
 const releaseCacheName = 'wavebox-iphone-release-v1';
 const urls = ['./', './setup.js', './crypto.js', './manifest.webmanifest', './icon-192.png', './icon-512.png']
   .map(path => new URL(path, self.registration.scope).href);
