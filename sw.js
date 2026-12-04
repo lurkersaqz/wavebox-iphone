@@ -1,4 +1,5 @@
-const cacheName = 'wavebox-iphone-shell-v2';
+const cacheName = 'wavebox-iphone-shell-v3';
+const releaseCacheName = 'wavebox-iphone-release-v1';
 const urls = ['./', './setup.js', './crypto.js', './manifest.webmanifest', './icon-192.png', './icon-512.png']
   .map(path => new URL(path, self.registration.scope).href);
 
@@ -18,6 +19,29 @@ self.addEventListener('activate', event => {
       .map(key => caches.delete(key)));
     await self.clients.claim();
   })());
+});
+
+self.addEventListener('message', event => {
+  if (event.data?.type === 'SKIP_WAITING') event.waitUntil(self.skipWaiting());
+  if (event.data?.type === 'OFFLINE_STATUS' && event.ports[0]) {
+    event.waitUntil((async () => {
+      let ready = false;
+      try {
+        const [shellCache, relCache] = await Promise.all([
+          caches.open(cacheName),
+          caches.open(releaseCacheName),
+        ]);
+        const releaseUrl = new URL('./release.json', self.registration.scope).href;
+        const [hasShell, hasRelease] = await Promise.all([
+          shellCache.match(urls[0]),
+          relCache.match(releaseUrl),
+        ]);
+        ready = Boolean(hasShell && hasRelease);
+      } finally {
+        event.ports[0].postMessage({ ready });
+      }
+    })());
+  }
 });
 
 async function fromNetworkOrCache(request, url) {

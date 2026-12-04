@@ -137,8 +137,10 @@ async function checkRelease(keyPair, rawPublicKey) {
     } catch {
       // Playback can still start when offline storage is unavailable.
     }
+    globalThis.__WAVEBOX_OFFLINE_READY__ = offlineReady;
     await renderPlayer(payload);
-    if (!offlineReady) document.getElementById('message').textContent = 'Не удалось сохранить плеер для работы без интернета.';
+    const messageEl = document.getElementById('message');
+    if (!offlineReady && messageEl) messageEl.textContent = 'Не удалось сохранить плеер для работы без интернета.';
   } catch {
     const playerMessage = document.getElementById('message');
     (playerMessage || status).textContent = 'Не удалось открыть плеер. Проверь интернет и попробуй ещё раз.';
