@@ -24,37 +24,34 @@
     section{background:var(--glass);border:1px solid var(--border);box-shadow:0 18px 46px rgba(0,0,0,.50),inset 0 1px 0 rgba(255,255,255,.16);backdrop-filter:blur(30px) saturate(190%);-webkit-backdrop-filter:blur(30px) saturate(190%);border-radius:24px;padding:20px}
     h2{font-size:18px;font-weight:700;letter-spacing:-.02em;margin:0 0 10px}
     p{margin:0;color:var(--muted);font-size:14.5px;line-height:1.5}
-    textarea,button{display:block;width:100%;font:inherit;margin-top:12px}
-    textarea{font-size:16px;padding:12px 14px;border-radius:14px;color:var(--text);border:1px solid rgba(255,255,255,.16);background:rgba(10,10,14,.72);resize:vertical;overflow-wrap:anywhere}
+    input,textarea,button{display:block;width:100%;font:inherit;margin-top:12px}
+    input,textarea{font-size:16px;padding:12px 14px;border-radius:14px;color:var(--text);border:1px solid rgba(255,255,255,.16);background:rgba(10,10,14,.72)}
+    textarea{resize:vertical;overflow-wrap:anywhere}
     button{min-height:48px;padding:0 16px;border:0;border-radius:9999px;background:var(--accent);color:#fff;font-size:15.5px;font-weight:650;cursor:pointer;box-shadow:inset 0 1px 0 rgba(255,255,255,.25),0 8px 24px rgba(250,45,72,.34);transition:transform 150ms ease,opacity 150ms ease}
     button:active:not(:disabled){transform:scale(.97)}
     button.secondary{background:rgba(255,255,255,.08);border:1px solid rgba(255,255,255,.14);color:var(--text);box-shadow:inset 0 1px 0 rgba(255,255,255,.16)}
     button:disabled{opacity:.5;cursor:not-allowed}
-    textarea:focus,button:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+    input:focus,textarea:focus,button:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
     #status{margin-top:14px;min-height:1.4em;font-size:13.5px;text-align:center}
+    #install-tip{font-size:13px;margin-top:12px;opacity:.78;text-align:center}
     [hidden]{display:none!important}
   </style>
-  <script type="module" src="./setup.js?v=7"></script>
+  <script type="module" src="./setup.js?v=8"></script>
 </head>
 <body>
   <main>
     <header><img src="./icon-192.png" alt="" width="56" height="56"><h1>Wavebox Free</h1></header>
-    <section id="installation">
-      <h2>Установка на iPhone</h2>
-      <p>Открой эту страницу в Safari. Нажми «Поделиться» → «На экран „Домой“», затем запусти Wavebox с иконки.</p>
-    </section>
-    <section id="pairing" hidden>
-      <h2>Активация</h2>
-      <button id="create-key" type="button">Получить код привязки</button>
-      <div id="pairing-code" hidden>
-        <p>Отправь этот код в чат, где попросил опубликовать Wavebox. После активации снова открой приложение с иконки.</p>
-        <textarea id="public-key" aria-label="Код привязки" rows="3" readonly></textarea>
-        <button id="copy" type="button">Скопировать код</button>
-        <button id="retry" type="button" class="secondary">Проверить активацию</button>
-      </div>
+    <section id="login">
+      <h2>Вход в Wavebox</h2>
+      <p>Введи пароль один раз — iPhone запомнит вход и больше не будет спрашивать.</p>
+      <form id="login-form" autocomplete="on">
+        <input id="password" type="password" name="password" placeholder="Пароль" autocomplete="current-password" required>
+        <button id="unlock" type="submit">Войти</button>
+      </form>
       <p id="status" role="status"></p>
+      <p id="install-tip" hidden>Для лучшей работы на iPhone: «Поделиться» → «На экран „Домой“».</p>
     </section>
-    <noscript>Для активации Wavebox нужен JavaScript.</noscript>
+    <noscript>Для запуска Wavebox нужен JavaScript.</noscript>
   </main>
 </body>
 </html>

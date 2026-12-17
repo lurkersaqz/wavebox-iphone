@@ -1,4 +1,5 @@
 export const curve = { name: 'ECDH', namedCurve: 'P-256' };
+export const PBKDF2_ITERATIONS = 210000;
 
 export function encode(bytes) {
   let binary = '';
@@ -25,4 +26,21 @@ export async function releaseKey(privateKey, partnerBytes, salt, usage) {
     name: 'HKDF', hash: 'SHA-256', salt,
     info: new TextEncoder().encode('Wavebox Free GitHub Pages v1'),
   }, material, { name: 'AES-GCM', length: 256 }, false, [usage]);
+}
+
+export async function passwordKey(password, salt, iterations = PBKDF2_ITERATIONS, usage = 'decrypt') {
+  const material = await crypto.subtle.importKey(
+    'raw',
+    new TextEncoder().encode(String(password)),
+    'PBKDF2',
+    false,
+    ['deriveKey'],
+  );
+  return crypto.subtle.deriveKey(
+    { name: 'PBKDF2', hash: 'SHA-256', salt, iterations },
+    material,
+    { name: 'AES-GCM', length: 256 },
+    false,
+    [usage],
+  );
 }

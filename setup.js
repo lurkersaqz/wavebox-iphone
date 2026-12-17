@@ -1,40 +1,98 @@
-import { curve, decode, encode, fingerprint, releaseKey } from './crypto.js';
+import { PBKDF2_ITERATIONS, decode, encode, passwordKey } from './crypto.js';
 
-const installation = document.getElementById('installation');
-const pairing = document.getElementById('pairing');
-const createKey = document.getElementById('create-key');
-const publicKeyField = document.getElementById('public-key');
-const codePanel = document.getElementById('pairing-code');
-const retry = document.getElementById('retry');
+const loginForm = document.getElementById('login-form');
+const passwordInput = document.getElementById('password');
+const unlockButton = document.getElementById('unlock');
 const status = document.getElementById('status');
+const installTip = document.getElementById('install-tip');
+
 const releaseUrl = new URL('./release.json', import.meta.url);
 const revisionUrl = new URL('./revision.json', import.meta.url);
 const releaseCache = 'wavebox-iphone-release-v1';
+const AUTH_STORAGE_KEY = 'wavebox-iphone-pass-v2';
+const AUTH_COOKIE_NAME = 'wavebox_auth';
 
-function openDatabase() {
+function readCookie(name) {
+  try {
+    const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const match = document.cookie.match(new RegExp(`(?:^|;\\s*)${escaped}=([^;]*)`));
+    return match ? decodeURIComponent(match[1]) : '';
+  } catch {
+    return '';
+  }
+}
+
+function writeCookie(name, value) {
+  try {
+    const secure = location.protocol === 'https:' ? '; Secure' : '';
+    document.cookie = `${name}=${encodeURIComponent(value)}; path=/; max-age=31536000; SameSite=Lax${secure}`;
+  } catch {}
+}
+
+function clearCookie(name) {
+  try {
+    document.cookie = `${name}=; path=/; max-age=0; SameSite=Lax`;
+  } catch {}
+}
+
+function openAuthDb() {
   return new Promise((resolve, reject) => {
     const request = indexedDB.open('wavebox-iphone-device-v1', 1);
-    request.onupgradeneeded = () => request.result.createObjectStore('keys');
+    request.onupgradeneeded = () => {
+      if (!request.result.objectStoreNames.contains('keys')) {
+        request.result.createObjectStore('keys');
+      }
+    };
     request.onsuccess = () => resolve(request.result);
     request.onerror = () => reject(request.error);
   });
 }
 
-function storedKey(database) {
-  return new Promise((resolve, reject) => {
-    const request = database.transaction('keys').objectStore('keys').get('device');
-    request.onsuccess = () => resolve(request.result);
-    request.onerror = () => reject(request.error);
-  });
+async function loadSavedPassword() {
+  try {
+    const fromLs = localStorage.getItem(AUTH_STORAGE_KEY);
+    if (fromLs) return fromLs;
+  } catch {}
+  const fromCookie = readCookie(AUTH_COOKIE_NAME);
+  if (fromCookie) return fromCookie;
+  try {
+    const db = await openAuthDb();
+    return await new Promise((resolve, reject) => {
+      const req = db.transaction('keys').objectStore('keys').get('pass-v2');
+      req.onsuccess = () => resolve(typeof req.result === 'string' ? req.result : '');
+      req.onerror = () => reject(req.error);
+    });
+  } catch {
+    return '';
+  }
 }
 
-function saveKey(database, keyPair) {
-  return new Promise((resolve, reject) => {
-    const transaction = database.transaction('keys', 'readwrite');
-    transaction.objectStore('keys').add(keyPair, 'device');
-    transaction.oncomplete = resolve;
-    transaction.onabort = () => reject(transaction.error);
-  });
+async function savePassword(password) {
+  try { localStorage.setItem(AUTH_STORAGE_KEY, password); } catch {}
+  writeCookie(AUTH_COOKIE_NAME, password);
+  try {
+    const db = await openAuthDb();
+    await new Promise((resolve, reject) => {
+      const tx = db.transaction('keys', 'readwrite');
+      tx.objectStore('keys').put(password, 'pass-v2');
+      tx.oncomplete = resolve;
+      tx.onabort = () => reject(tx.error);
+    });
+  } catch {}
+}
+
+async function clearSavedPassword() {
+  try { localStorage.removeItem(AUTH_STORAGE_KEY); } catch {}
+  clearCookie(AUTH_COOKIE_NAME);
+  try {
+    const db = await openAuthDb();
+    await new Promise((resolve, reject) => {
+      const tx = db.transaction('keys', 'readwrite');
+      tx.objectStore('keys').delete('pass-v2');
+      tx.oncomplete = resolve;
+      tx.onabort = () => reject(tx.error);
+    });
+  } catch {}
 }
 
 async function timedFetch(url, wait) {
@@ -99,102 +157,96 @@ async function renderPlayer(payload) {
   }
 }
 
-async function checkRelease(keyPair, rawPublicKey) {
-  retry.disabled = true;
-  status.textContent = 'Проверяю активацию…';
+async function unlockWithPassword(password, { silent = false } = {}) {
+  unlockButton.disabled = true;
+  passwordInput.disabled = true;
+  status.textContent = silent ? 'Вхожу в Wavebox…' : 'Проверяю пароль…';
   try {
     const entry = await retrieveRelease();
     if (!entry) {
       status.textContent = 'Для первого запуска понадобится интернет.';
-      return;
+      return false;
     }
 
     const release = await entry.response.clone().json();
-    if (release.status === 'pending') {
-      status.textContent = 'Плеер ждёт привязки к этой установке.';
-      return;
-    }
-    if (release.version !== 1 || release.recipient !== await fingerprint(rawPublicKey)) {
-      status.textContent = 'Этой установке нужен выпуск, зашифрованный по её коду.';
-      return;
+    if (release.version !== 2 || release.auth !== 'password') {
+      status.textContent = 'Несовместимый формат выпуска.';
+      return false;
     }
 
-    const key = await releaseKey(keyPair.privateKey, decode(release.ephemeral), decode(release.salt), 'decrypt');
-    const decrypted = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: decode(release.iv) }, key, decode(release.ciphertext));
+    let decrypted;
+    try {
+      const key = await passwordKey(
+        password,
+        decode(release.salt),
+        release.iterations || PBKDF2_ITERATIONS,
+        'decrypt',
+      );
+      decrypted = await crypto.subtle.decrypt(
+        { name: 'AES-GCM', iv: decode(release.iv) },
+        key,
+        decode(release.ciphertext),
+      );
+    } catch {
+      if (silent) {
+        await clearSavedPassword();
+        status.textContent = 'Введи пароль для входа.';
+      } else {
+        status.textContent = 'Неверный пароль. Попробуй ещё раз.';
+      }
+      return false;
+    }
+
     const payload = JSON.parse(new TextDecoder().decode(decrypted));
     if (![payload.html, payload.css, payload.script].every(value => typeof value === 'string' && value)) {
       throw new Error('Повреждён выпуск Wavebox.');
     }
+
+    await savePassword(password);
+
     let offlineReady = Boolean(entry.fromCache);
     try {
       if (entry.cache && !entry.fromCache) {
-        // Drop the old comparison value before replacing the encrypted body.
         await entry.cache.delete(revisionUrl);
         await entry.cache.put(releaseUrl, entry.response);
         offlineReady = true;
         if (entry.revision) await entry.cache.put(revisionUrl, Response.json(entry.revision));
       }
-    } catch {
-      // Playback can still start when offline storage is unavailable.
-    }
+    } catch {}
+
     globalThis.__WAVEBOX_OFFLINE_READY__ = offlineReady;
     await renderPlayer(payload);
-    const messageEl = document.getElementById('message');
-    if (!offlineReady && messageEl) messageEl.textContent = 'Не удалось сохранить плеер для работы без интернета.';
+    return true;
   } catch {
-    const playerMessage = document.getElementById('message');
-    (playerMessage || status).textContent = 'Не удалось открыть плеер. Проверь интернет и попробуй ещё раз.';
+    status.textContent = 'Не удалось открыть плеер. Проверь интернет и попробуй ещё раз.';
+    return false;
   } finally {
-    retry.disabled = false;
+    unlockButton.disabled = false;
+    passwordInput.disabled = false;
   }
 }
 
-async function showKey(keyPair) {
-  const rawPublicKey = new Uint8Array(await crypto.subtle.exportKey('raw', keyPair.publicKey));
-  createKey.hidden = true;
-  publicKeyField.value = `WB1.${encode(rawPublicKey)}`;
-  codePanel.hidden = false;
-  retry.onclick = () => checkRelease(keyPair, rawPublicKey);
-  await checkRelease(keyPair, rawPublicKey);
-}
-
-document.getElementById('copy').addEventListener('click', async () => {
-  try {
-    await navigator.clipboard.writeText(publicKeyField.value);
-    status.textContent = 'Код скопирован.';
-  } catch {
-    publicKeyField.focus();
-    publicKeyField.select();
-    publicKeyField.setSelectionRange(0, publicKeyField.value.length);
-    status.textContent = 'Скопируй выделенный код.';
-  }
+loginForm.addEventListener('submit', async event => {
+  event.preventDefault();
+  const value = passwordInput.value;
+  if (!value) return;
+  const ok = await unlockWithPassword(value);
+  if (!ok) passwordInput.focus();
 });
 
 async function initialize() {
-  if (!(navigator.standalone === true || matchMedia('(display-mode: standalone)').matches)) return;
-
-  installation.hidden = true;
-  pairing.hidden = false;
-  createKey.disabled = true;
+  const isStandalone = navigator.standalone === true || matchMedia('(display-mode: standalone)').matches;
+  if (!isStandalone && installTip) installTip.hidden = false;
   navigator.serviceWorker?.register('./sw.js').catch(() => {});
-  const database = await openDatabase();
-  const existing = await storedKey(database);
-  if (existing) return showKey(existing);
 
-  createKey.disabled = false;
-  createKey.addEventListener('click', async () => {
-    createKey.disabled = true;
-    try {
-      const keyPair = await crypto.subtle.generateKey(curve, false, ['deriveBits']);
-      await saveKey(database, keyPair);
-      await showKey(keyPair);
-    } catch {
-      status.textContent = 'Не удалось сохранить ключ. Закрой Wavebox и открой снова с иконки.';
-      createKey.disabled = false;
-    }
-  });
+  const saved = await loadSavedPassword();
+  if (saved) {
+    const ok = await unlockWithPassword(saved, { silent: true });
+    if (ok) return;
+  }
+  passwordInput.focus();
 }
 
 initialize().catch(() => {
-  status.textContent = 'Хранилище приложения недоступно. Закрой Wavebox и открой снова с иконки.';
+  status.textContent = 'Введи пароль для входа.';
 });
