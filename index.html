@@ -36,7 +36,7 @@
     #install-tip{font-size:13px;margin-top:12px;opacity:.78;text-align:center}
     [hidden]{display:none!important}
   </style>
-  <script type="module" src="./setup.js?v=8"></script>
+  <script type="module" src="./setup.js?v=9"></script>
 </head>
 <body>
   <main>
@@ -45,7 +45,7 @@
       <h2>Вход в Wavebox</h2>
       <p>Введи пароль один раз — iPhone запомнит вход и больше не будет спрашивать.</p>
       <form id="login-form" autocomplete="on">
-        <input id="password" type="password" name="password" placeholder="Пароль" autocomplete="current-password" required>
+        <input id="password" type="password" name="password" placeholder="Пароль" autocomplete="current-password" autocapitalize="off" autocorrect="off" spellcheck="false" required>
         <button id="unlock" type="submit">Войти</button>
       </form>
       <p id="status" role="status"></p>

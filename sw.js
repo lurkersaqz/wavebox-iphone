@@ -1,5 +1,5 @@
-const cacheName = 'wavebox-iphone-shell-v6';
-const releaseCacheName = 'wavebox-iphone-release-v1';
+const cacheName = 'wavebox-iphone-shell-v7';
+const releaseCacheName = 'wavebox-iphone-release-v2';
 const urls = ['./', './setup.js', './crypto.js', './manifest.webmanifest', './icon-192.png', './icon-512.png']
   .map(path => new URL(path, self.registration.scope).href);
 
@@ -15,7 +15,8 @@ self.addEventListener('activate', event => {
   event.waitUntil((async () => {
     const keys = await caches.keys();
     await Promise.all(keys
-      .filter(key => key.startsWith('wavebox-iphone-shell-') && key !== cacheName)
+      .filter(key => (key.startsWith('wavebox-iphone-shell-') && key !== cacheName)
+        || (key.startsWith('wavebox-iphone-release-') && key !== releaseCacheName))
       .map(key => caches.delete(key)));
     await self.clients.claim();
   })());

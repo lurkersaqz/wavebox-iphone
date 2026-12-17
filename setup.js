@@ -1,4 +1,34 @@
-import { PBKDF2_ITERATIONS, decode, encode, passwordKey } from './crypto.js';
+const DEFAULT_PBKDF2_ITERATIONS = 100000;
+
+function encode(bytes) {
+  let binary = '';
+  for (let start = 0; start < bytes.length; start += 8192) {
+    binary += String.fromCharCode(...bytes.subarray(start, start + 8192));
+  }
+  return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+
+function decode(text) {
+  if (typeof text !== 'string' || !/^[A-Za-z0-9_-]+$/.test(text)) throw new Error('Invalid base64url');
+  return Uint8Array.from(atob(text.replace(/-/g, '+').replace(/_/g, '/')), char => char.charCodeAt(0));
+}
+
+async function passwordKey(password, salt, iterations = DEFAULT_PBKDF2_ITERATIONS) {
+  const material = await crypto.subtle.importKey(
+    'raw',
+    new TextEncoder().encode(String(password)),
+    'PBKDF2',
+    false,
+    ['deriveKey'],
+  );
+  return crypto.subtle.deriveKey(
+    { name: 'PBKDF2', hash: 'SHA-256', salt, iterations },
+    material,
+    { name: 'AES-GCM', length: 256 },
+    false,
+    ['decrypt'],
+  );
+}
 
 const loginForm = document.getElementById('login-form');
 const passwordInput = document.getElementById('password');
@@ -8,7 +38,7 @@ const installTip = document.getElementById('install-tip');
 
 const releaseUrl = new URL('./release.json', import.meta.url);
 const revisionUrl = new URL('./revision.json', import.meta.url);
-const releaseCache = 'wavebox-iphone-release-v1';
+const releaseCache = 'wavebox-iphone-release-v2';
 const AUTH_STORAGE_KEY = 'wavebox-iphone-pass-v2';
 const AUTH_COOKIE_NAME = 'wavebox_auth';
 
@@ -114,7 +144,7 @@ async function retrieveRelease() {
   try {
     const probe = new URL(revisionUrl);
     probe.searchParams.set('t', String(Date.now()));
-    const revisionResponse = await timedFetch(probe, 4500);
+    const revisionResponse = await timedFetch(probe, 6000);
     const revision = revisionResponse.ok ? await revisionResponse.json() : null;
     const digest = /^[\w-]{43}$/.test(revision?.sha256) ? revision.sha256 : null;
     const previousRevision = await cache?.match(revisionUrl);
@@ -122,7 +152,7 @@ async function retrieveRelease() {
 
     const onlineUrl = new URL(releaseUrl);
     onlineUrl.searchParams.set('v', digest || String(Date.now()));
-    const response = await timedFetch(onlineUrl, 12000);
+    const response = await timedFetch(onlineUrl, 25000);
     if (!response.ok) return fallback;
     if (digest) {
       const contents = await response.clone().arrayBuffer();
@@ -157,6 +187,21 @@ async function renderPlayer(payload) {
   }
 }
 
+async function tryDecrypt(release, candidates) {
+  const salt = decode(release.salt);
+  const iv = decode(release.iv);
+  const ciphertext = decode(release.ciphertext);
+  const iterations = release.iterations || DEFAULT_PBKDF2_ITERATIONS;
+  for (const pass of candidates) {
+    try {
+      const key = await passwordKey(pass, salt, iterations);
+      const decrypted = await crypto.subtle.decrypt({ name: 'AES-GCM', iv }, key, ciphertext);
+      return { decrypted, password: pass };
+    } catch {}
+  }
+  return null;
+}
+
 async function unlockWithPassword(password, { silent = false } = {}) {
   unlockButton.disabled = true;
   passwordInput.disabled = true;
@@ -164,30 +209,19 @@ async function unlockWithPassword(password, { silent = false } = {}) {
   try {
     const entry = await retrieveRelease();
     if (!entry) {
-      status.textContent = 'Для первого запуска понадобится интернет.';
+      status.textContent = 'Не удалось загрузить выпуск. Проверь интернет и попробуй ещё раз.';
       return false;
     }
 
     const release = await entry.response.clone().json();
     if (release.version !== 2 || release.auth !== 'password') {
-      status.textContent = 'Несовместимый формат выпуска.';
+      status.textContent = 'Старый кэш. Обнови страницу и попробуй ещё раз.';
       return false;
     }
 
-    let decrypted;
-    try {
-      const key = await passwordKey(
-        password,
-        decode(release.salt),
-        release.iterations || PBKDF2_ITERATIONS,
-        'decrypt',
-      );
-      decrypted = await crypto.subtle.decrypt(
-        { name: 'AES-GCM', iv: decode(release.iv) },
-        key,
-        decode(release.ciphertext),
-      );
-    } catch {
+    const candidates = [...new Set([password, password.trim(), password.trim().toLowerCase()].filter(Boolean))];
+    const result = await tryDecrypt(release, candidates);
+    if (!result) {
       if (silent) {
         await clearSavedPassword();
         status.textContent = 'Введи пароль для входа.';
@@ -197,12 +231,12 @@ async function unlockWithPassword(password, { silent = false } = {}) {
       return false;
     }
 
-    const payload = JSON.parse(new TextDecoder().decode(decrypted));
+    const payload = JSON.parse(new TextDecoder().decode(result.decrypted));
     if (![payload.html, payload.css, payload.script].every(value => typeof value === 'string' && value)) {
       throw new Error('Повреждён выпуск Wavebox.');
     }
 
-    await savePassword(password);
+    await savePassword(result.password);
 
     let offlineReady = Boolean(entry.fromCache);
     try {
@@ -217,8 +251,8 @@ async function unlockWithPassword(password, { silent = false } = {}) {
     globalThis.__WAVEBOX_OFFLINE_READY__ = offlineReady;
     await renderPlayer(payload);
     return true;
-  } catch {
-    status.textContent = 'Не удалось открыть плеер. Проверь интернет и попробуй ещё раз.';
+  } catch (err) {
+    status.textContent = `Ошибка запуска: ${err?.message || 'проверь интернет и попробуй ещё раз.'}`;
     return false;
   } finally {
     unlockButton.disabled = false;
@@ -238,6 +272,9 @@ async function initialize() {
   const isStandalone = navigator.standalone === true || matchMedia('(display-mode: standalone)').matches;
   if (!isStandalone && installTip) installTip.hidden = false;
   navigator.serviceWorker?.register('./sw.js').catch(() => {});
+
+  // Drop stale v1 release cache so iPhones upgrading from v5 never read an incompatible release.json.
+  caches.delete('wavebox-iphone-release-v1').catch(() => {});
 
   const saved = await loadSavedPassword();
   if (saved) {

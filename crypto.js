@@ -1,5 +1,5 @@
 export const curve = { name: 'ECDH', namedCurve: 'P-256' };
-export const PBKDF2_ITERATIONS = 210000;
+export const PBKDF2_ITERATIONS = 100000;
 
 export function encode(bytes) {
   let binary = '';
