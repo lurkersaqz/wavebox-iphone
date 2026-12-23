@@ -187,6 +187,17 @@ async function renderPlayer(payload) {
   }
 }
 
+async function decodePayloadBytes(buffer, encoding) {
+  if (encoding === 'gzip') {
+    if (typeof DecompressionStream !== 'function') {
+      throw new Error('Браузер не поддерживает распаковку выпуска.');
+    }
+    const stream = new Blob([buffer]).stream().pipeThrough(new DecompressionStream('gzip'));
+    return await new Response(stream).text();
+  }
+  return new TextDecoder().decode(buffer);
+}
+
 async function tryDecrypt(release, candidates) {
   const salt = decode(release.salt);
   const iv = decode(release.iv);
@@ -231,7 +242,7 @@ async function unlockWithPassword(password, { silent = false } = {}) {
       return false;
     }
 
-    const payload = JSON.parse(new TextDecoder().decode(result.decrypted));
+    const payload = JSON.parse(await decodePayloadBytes(result.decrypted, release.encoding));
     if (![payload.html, payload.css, payload.script].every(value => typeof value === 'string' && value)) {
       throw new Error('Повреждён выпуск Wavebox.');
     }
